@@ -1,51 +1,49 @@
 from flask import Flask, render_template, request, jsonify
-from extractor import extract_img_values
 from partsurfer_client import PartSurferClient
+from extractor import extract_img_values
 
 app = Flask(__name__)
-client = PartSurferClient()
+
 
 @app.route("/")
 def index():
     return render_template("index.html")
 
+
 @app.route("/get_data", methods=["POST"])
 def get_data():
-    data = request.get_json()
-    lines = data.get("queue", [])
+    data = request.json
+    queue = data.get("queue", [])
 
-    if not lines:
-        return jsonify({"error": "Keine Eingabedaten erhalten"}), 400
+    if not queue:
+        return jsonify({"error": "Keine Geräte übergeben"}), 400
 
-    # 🔐 Token EINMAL erneuern
-    client._refresh_token()
-    token = client._read_token()
+    client = PartSurferClient()
+
+    # EIN Token für gesamte Queue
+    client.refresh_token()
 
     results = []
-    raw_dump = []
+    raw_data = []
 
-    for idx, entry in enumerate(lines, start=1):
-        serial = entry.get("serial")
-        product = entry.get("product")
-
-        if not serial or not product:
-            results.append({
-                "serial": serial,
-                "product": product,
-                "error": "Ungültige Eingabe"
-            })
-            continue
+    for device in queue:
+        serial = device["serial"]
+        product = device["product"]
 
         try:
-            raw = client.search_with_token(serial, product, token)
-            extracted = extract_img_values(raw)
+            api_response = client.search_with_existing_token(serial, product)
+            extracted = extract_img_values(api_response)
 
             results.append({
                 "serial": serial,
                 "product": product,
                 "extracted": extracted
             })
-            raw_dump.append(raw)
+
+            raw_data.append({
+                "serial": serial,
+                "data": api_response
+            })
 
         except Exception as e:
             results.append({
@@ -56,8 +54,9 @@ def get_data():
 
     return jsonify({
         "results": results,
-        "raw": raw_dump
+        "raw": raw_data
     })
+
 
 if __name__ == "__main__":
     app.run(debug=True)
