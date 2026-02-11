@@ -1,35 +1,30 @@
 import time
 from playwright.sync_api import sync_playwright, TimeoutError
 
-TOKEN_FILE = "token.txt"
 PARTSURFER_URL = "https://partsurfer.hp.com/?searchtext={serial}"
 TEST_SERIAL = "5CD4495YXA"  # beliebige Seriennummer
 
 
-def save_token(token: str):
-    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
-        f.write(token.strip())
+def fetch_token() -> str:
+    """
+    Holt einen frischen Bearer Token direkt über Playwright
+    und gibt ihn als String zurück.
+    """
 
-    print("[OK] Token in token.txt gespeichert")
-    print(f"[TOKEN] Länge  : {len(token)}")
-    print(f"[TOKEN] Preview: {token[:30]}...")
+    token_holder = {"token": None}
 
-
-def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
-            slow_mo=0
+            args=["--no-sandbox", "--disable-dev-shm-usage"]
         )
 
         context = browser.new_context()
         page = context.new_page()
 
-        token_holder = {"token": None}
-
-        # ==========================
-        # 🔎 Requests beobachten
-        # ==========================
+        # --------------------------------------
+        # Netzwerk-Requests überwachen
+        # --------------------------------------
         def handle_request(request):
             auth = request.headers.get("authorization")
             if auth and auth.startswith("Bearer "):
@@ -38,16 +33,16 @@ def main():
 
         page.on("request", handle_request)
 
-        # ==========================
-        # 🔎 Direkt die URL mit Seriennummer laden
-        # ==========================
+        # --------------------------------------
+        # URL öffnen
+        # --------------------------------------
         search_url = PARTSURFER_URL.format(serial=TEST_SERIAL)
         print(f"[INFO] Öffne URL: {search_url}")
         page.goto(search_url, wait_until="domcontentloaded")
 
-        # ==========================
-        # 🍪 Cookies akzeptieren (optional, bleibt drin)
-        # ==========================
+        # --------------------------------------
+        # Cookie Banner
+        # --------------------------------------
         try:
             page.wait_for_selector(
                 "button:has-text('Accept'), button:has-text('Agree'), button:has-text('Allow')",
@@ -60,15 +55,13 @@ def main():
         except TimeoutError:
             print("[INFO] Kein Cookie-Banner gefunden")
 
-        page.wait_for_timeout(1000)
+        page.wait_for_timeout(1500)
 
-        # ==========================
-        # 🔄 Klick + Tab + Enter
-        # ==========================
-        print("[INFO] Fokus setzen, Tab + Enter...")
+        # --------------------------------------
+        # Suche triggern
+        # --------------------------------------
         viewport_height = page.viewport_size["height"] if page.viewport_size else 800
         page.mouse.click(50, viewport_height // 3)
-        time.sleep(0.2)
 
         for _ in range(3):
             page.keyboard.press("Tab")
@@ -77,23 +70,20 @@ def main():
         page.keyboard.press("Enter")
         print("[OK] Suche ausgelöst")
 
-        # ==========================
-        # ⏳ Auf Token warten
-        # ==========================
+        # --------------------------------------
+        # Auf Token warten
+        # --------------------------------------
         for _ in range(30):
             if token_holder["token"]:
                 break
             time.sleep(0.5)
 
-        if not token_holder["token"]:
-            print("[FEHLER] Kein Token gefunden!")
-        else:
-            save_token(token_holder["token"])
-
-        print("[INFO] Browser bleibt 5s offen zur Kontrolle")
-        time.sleep(0)
         browser.close()
 
+    if not token_holder["token"]:
+        raise RuntimeError("Kein Token gefunden!")
 
-if __name__ == "__main__":
-    main()
+    print(f"[TOKEN] Länge: {len(token_holder['token'])}")
+    print(f"[TOKEN] Preview: {token_holder['token'][:25]}...")
+
+    return token_holder["token"]
