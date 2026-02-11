@@ -1,51 +1,44 @@
-import subprocess
 import requests
-import os
-
-TOKEN_FILE = "token.txt"
+from token_updater import fetch_token
 
 
 class PartSurferClient:
     """
-    Client für HP PartSurfer
-    - Token wird extern via token_updater.py erzeugt
-    - Token wird einmal gelesen und für mehrere Requests genutzt
+    HP PartSurfer Client
+    - Holt Token direkt über fetch_token()
+    - Nutzt EIN Token für komplette Queue
+    - Auto-Refresh bei 401
     """
 
-    def _refresh_token(self):
-        print("[TOKEN] Aktualisiere Token via token_updater.py")
-        subprocess.run(
-            ["python", "token_updater.py"],
-            check=True
-        )
-
-    def _read_token(self) -> str:
-        if not os.path.exists(TOKEN_FILE):
-            raise RuntimeError("token.txt nicht gefunden")
-
-        with open(TOKEN_FILE, "r", encoding="utf-8") as f:
-            token = f.read().strip()
-
-        if not token.startswith("ey"):
-            raise RuntimeError("Ungültiger Token in token.txt")
-
-        print(f"[TOKEN] Token gelesen ({len(token)} Zeichen)")
-        print(f"[TOKEN] Vorschau: {token[:25]}...")
-
-        return token
+    def __init__(self):
+        self.token = None
 
     # --------------------------------------------------
-    # Einzelabfrage (wie früher)
+    # Token holen (einmal pro Queue)
     # --------------------------------------------------
-    def search(self, serial: str, product: str):
-        self._refresh_token()
-        token = self._read_token()
-        return self.search_with_token(serial, product, token)
+    def refresh_token(self):
+        print("[TOKEN] Hole neuen Token")
+        self.token = fetch_token()
+
+        if not self.token or not self.token.startswith("ey"):
+            raise RuntimeError("Ungültiger Token erhalten")
+
+        print(f"[TOKEN] Token erhalten ({len(self.token)} Zeichen)")
+        print(f"[TOKEN] Preview: {self.token[:25]}...")
 
     # --------------------------------------------------
-    # Queue-fähige Abfrage (Token wird übergeben)
+    # Queue-Nutzung
     # --------------------------------------------------
-    def search_with_token(self, serial: str, product: str, token: str):
+    def search_with_existing_token(self, serial: str, product: str):
+        if not self.token:
+            raise RuntimeError("Kein Token gesetzt")
+
+        return self._search(serial, product)
+
+    # --------------------------------------------------
+    # Interne Anfrage
+    # --------------------------------------------------
+    def _search(self, serial: str, product: str):
         print("[SEARCH]")
         print(f"  SERIAL : {serial}")
         print(f"  PRODUCT: {product}")
@@ -56,11 +49,8 @@ class PartSurferClient:
             f"ProductNumber/{product}/country/US/usertype/EXT"
         )
 
-        print("[REQUEST] URL:")
-        print(url)
-
         headers = {
-            "Authorization": f"Bearer {token}",
+            "Authorization": f"Bearer {self.token}",
             "x-hp-psurf-app-id": "PSURF",
             "x-hp-psurf-country": "US",
             "x-hp-psurf-usertype": "EXT",
@@ -72,8 +62,15 @@ class PartSurferClient:
 
         print(f"[RESPONSE] Status: {response.status_code}")
 
+        # --------------------------------------
+        # 401 → Token einmal neu holen
+        # --------------------------------------
         if response.status_code == 401:
-            raise RuntimeError("401 Unauthorized – Token ungültig oder abgelaufen")
+            print("[TOKEN] 401 – erneuere Token")
+            self.refresh_token()
+            headers["Authorization"] = f"Bearer {self.token}"
+            response = requests.get(url, headers=headers, timeout=20)
+            print(f"[RETRY] Status: {response.status_code}")
 
         response.raise_for_status()
         return response.json()
